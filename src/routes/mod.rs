@@ -20,7 +20,10 @@ pub fn public_router() -> Router<AppState> {
         .route("/", get(pages::dashboard))
         .route("/home", get(pages::home_page))
         .route("/decrypt", get(decrypt::page))
-        .route("/decrypt/fetch", get(decrypt::fetch))
+        .route(
+            "/decrypt/fetch",
+            get(decrypt::fetch).layer(ratelimit::governor_layer()),
+        )
 }
 
 /// Session-guarded application routes (watari.md §3's route table, minus
@@ -32,7 +35,7 @@ pub fn router(max_body_bytes: usize) -> Router<AppState> {
         .route("/api/paste", post(api::paste))
         .route("/api/shorten", post(api::shorten))
         .layer(DefaultBodyLimit::max(max_body_bytes))
-        .layer(ratelimit::api_governor_layer());
+        .layer(ratelimit::governor_layer());
 
     Router::new()
         .route("/upload", get(pages::upload_page))

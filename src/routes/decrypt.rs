@@ -1,4 +1,7 @@
+use std::time::Duration;
+
 use askama::Template;
+use axum::body::Body;
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -63,25 +66,38 @@ pub async fn page(
         .into_response()
 }
 
+/// Replaces the client's total timeout, which would cut off recipients on slow
+/// connections mid-stream. A stalled rustypaste still hits the read timeout.
+const MAX_DOWNLOAD_TIME: Duration = Duration::from_secs(3600);
+
+/// Rewrites a public paste URL to the internal Docker-network one, so the fetch
+/// doesn't leave the deployment. `None` if it isn't under `public_base`. Both
+/// bases end in `/` (see `config.rs`), which keeps the host part fixed.
+fn internal_url(public_base: &str, internal_base: &str, url: &str) -> Option<String> {
+    let path = url.strip_prefix(public_base)?;
+    Some(format!("{internal_base}{path}"))
+}
+
 /// `GET /decrypt/fetch?url=...` — the actual SSRF-guarded proxy. This is a
 /// security boundary, not a convenience check (watari.md, "Architecture
 /// invariants"): `url` must be prefixed by `RUSTYPASTE_PUBLIC_URL`, full stop.
 pub async fn fetch(State(state): State<AppState>, Query(query): Query<DecryptQuery>) -> Response {
-    if !query.url.starts_with(&state.config.rustypaste_public_url) {
+    let Some(internal_url) = internal_url(
+        &state.config.rustypaste_public_url,
+        &state.config.rustypaste_internal_url,
+        &query.url,
+    ) else {
         return AppError::BadRequest("url must point at this rustypaste instance".into())
             .into_response();
-    }
+    };
 
-    // Rewrite to the internal Docker-network URL so the fetch doesn't leave
-    // the deployment and doesn't depend on the public URL being reachable
-    // from inside the container.
-    let internal_url = format!(
-        "{}{}",
-        state.config.rustypaste_internal_url,
-        &query.url[state.config.rustypaste_public_url.len()..]
-    );
-
-    let resp = match state.http.get(&internal_url).send().await {
+    let resp = match state
+        .http
+        .get(&internal_url)
+        .timeout(MAX_DOWNLOAD_TIME)
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(e) => {
             return AppError::Upstream(format!("could not reach rustypaste: {e}")).into_response();
@@ -97,20 +113,33 @@ pub async fn fetch(State(state): State<AppState>, Query(query): Query<DecryptQue
             .into_response();
     }
 
-    let bytes = match resp.bytes().await {
-        Ok(b) => b,
-        Err(e) => {
-            return AppError::Upstream(format!("failed reading rustypaste response: {e}"))
-                .into_response();
-        }
-    };
-
-    ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+    // Streamed, not buffered: this route is public and files can be large.
+    (
+        [(header::CONTENT_TYPE, "application/octet-stream")],
+        Body::from_stream(resp.bytes_stream()),
+    )
+        .into_response()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::share_link;
+    use super::{internal_url, share_link};
+
+    #[test]
+    fn internal_url_only_accepts_the_public_host() {
+        let rewrite = |url| internal_url("https://p.example.com/", "http://rustypaste:8000/", url);
+        assert_eq!(
+            rewrite("https://p.example.com/a.txt").as_deref(),
+            Some("http://rustypaste:8000/a.txt")
+        );
+        for bad in [
+            "https://p.example.com@evil.com/a",
+            "https://p.example.com.evil.com/a",
+            "https://evil.com/a",
+        ] {
+            assert_eq!(rewrite(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn share_link_encodes_the_paste_url() {

@@ -1,3 +1,4 @@
+use anyhow::Context;
 use askama::Template;
 use axum::extract::State;
 use axum::response::{IntoResponse, Redirect};
@@ -81,27 +82,29 @@ impl db::UploadKind {
 /// One page of a dashboard section, newest first.
 pub struct SectionPage {
     pub rows: Vec<UploadRowView>,
-    pub has_more: bool,
-    pub next_cursor: Option<i64>,
+    /// Where the next page starts; `None` on the last page.
+    pub next_cursor: Option<db::UploadCursor>,
 }
 
 pub async fn load_section_page(
     state: &AppState,
     user_sub: &str,
     kind: db::UploadKind,
-    before: Option<i64>,
-) -> SectionPage {
-    let db_rows = db::list_uploads_page(&state.db, user_sub, kind, before, PAGE_SIZE)
+    cursor: Option<db::UploadCursor>,
+) -> anyhow::Result<SectionPage> {
+    let db_rows = db::list_uploads_page(&state.db, user_sub, kind, cursor, PAGE_SIZE)
         .await
-        .unwrap_or_default();
-    SectionPage {
-        has_more: db_rows.len() as i64 == PAGE_SIZE,
-        next_cursor: db_rows.last().map(|r| r.created_at),
+        .context("failed to load upload_log rows")?;
+    Ok(SectionPage {
+        next_cursor: db_rows
+            .last()
+            .filter(|_| db_rows.len() as i64 == PAGE_SIZE)
+            .map(|r| (r.created_at, r.id.clone())),
         rows: db_rows
             .iter()
             .map(|row| UploadRowView::new(row, &state.config.app_base_url))
             .collect(),
-    }
+    })
 }
 
 impl UploadRowView {
@@ -138,8 +141,7 @@ pub struct PasteRowsTemplate {
 #[template(path = "partials/load_more.html")]
 pub struct LoadMoreTemplate {
     pub kind: db::UploadKind,
-    pub has_more: bool,
-    pub next_cursor: Option<i64>,
+    pub next_cursor: Option<db::UploadCursor>,
 }
 
 fn is_admin(state: &AppState, token_id: &str) -> bool {
@@ -168,7 +170,6 @@ fn layout_for(
         .map_err(|e| anyhow::anyhow!("csrf token error: {e}"))?;
     Ok(Layout::for_user(
         csrf_token,
-        state.config.pbkdf2_iterations,
         session.email.clone(),
         is_admin(state, &session.token_id),
     ))
@@ -185,7 +186,7 @@ pub(crate) fn public_layout(
         Some(session) => layout_for(state, token, session),
         None => token
             .authenticity_token()
-            .map(|csrf| Layout::anonymous(csrf, state.config.pbkdf2_iterations))
+            .map(Layout::anonymous)
             .map_err(|e| anyhow::anyhow!("csrf token error: {e}")),
     }
 }
@@ -220,7 +221,10 @@ pub async fn dashboard(
 
     let mut sections = Vec::with_capacity(db::UploadKind::ALL.len());
     for kind in db::UploadKind::ALL {
-        let page = load_section_page(&state, &session.user_sub, kind, None).await;
+        let page = match load_section_page(&state, &session.user_sub, kind, None).await {
+            Ok(page) => page,
+            Err(e) => return crate::error::AppError::Internal(e).into_response(),
+        };
         sections.push(DashboardSection { kind, page });
     }
 

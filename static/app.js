@@ -4,6 +4,10 @@
 
 const RPEN_MAGIC = new Uint8Array([0x52, 0x50, 0x45, 0x4e]);
 const RPEN_VERSION = 1;
+// PBKDF2 iterations per envelope version. Never change an existing entry: that
+// makes everything already encrypted with it undecryptable. To raise the count,
+// add a version and bump RPEN_VERSION.
+const PBKDF2_ITERATIONS = { 1: 310000 };
 
 // --- Theme toggle (persisted in localStorage; falls back to OS preference) ---
 const THEME_KEY = "watari-theme";
@@ -24,11 +28,6 @@ document.getElementById("theme-toggle")?.addEventListener("click", () => {
   applyTheme(next);
 });
 
-function pbkdf2Iterations() {
-  const meta = document.querySelector('meta[name="pbkdf2-iterations"]');
-  return parseInt(meta?.content ?? "310000", 10);
-}
-
 function csrfToken() {
   return document.querySelector('meta[name="csrf-token"]')?.content ?? "";
 }
@@ -45,7 +44,7 @@ function formatBytes(bytes) {
   return `${value.toFixed(1)} ${units[i]}`;
 }
 
-async function deriveKey(password, salt, iterations, usages) {
+async function deriveKey(password, salt, version, usages) {
   const keyMaterial = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(password),
@@ -54,7 +53,7 @@ async function deriveKey(password, salt, iterations, usages) {
     ["deriveKey"],
   );
   return crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt, iterations, hash: "SHA-256" },
+    { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS[version], hash: "SHA-256" },
     keyMaterial,
     { name: "AES-GCM", length: 256 },
     false,
@@ -63,10 +62,10 @@ async function deriveKey(password, salt, iterations, usages) {
 }
 
 // Envelope: magic(4) | version(1) | salt(16) | iv(12) | ciphertext+tag
-async function encryptEnvelope(password, plaintext, iterations) {
+async function encryptEnvelope(password, plaintext) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(password, salt, iterations, ["encrypt"]);
+  const key = await deriveKey(password, salt, RPEN_VERSION, ["encrypt"]);
   const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext));
 
   const envelope = new Uint8Array(RPEN_MAGIC.length + 1 + salt.length + iv.length + ciphertext.length);
@@ -84,13 +83,13 @@ async function decryptEnvelope(password, envelope) {
     throw new Error("not a Watari encrypted payload");
   }
   const version = envelope[4];
-  if (version !== RPEN_VERSION) {
+  if (!(version in PBKDF2_ITERATIONS)) {
     throw new Error(`unsupported envelope version ${version}`);
   }
   const salt = envelope.slice(5, 21);
   const iv = envelope.slice(21, 33);
   const ciphertext = envelope.slice(33);
-  const key = await deriveKey(password, salt, pbkdf2Iterations(), ["decrypt"]);
+  const key = await deriveKey(password, salt, version, ["decrypt"]);
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
   return new Uint8Array(plaintext);
 }
@@ -153,7 +152,7 @@ document.addEventListener("htmx:load", (e) => formatTimes(e.detail.elt));
 // Keep "N minutes ago" from going stale while the page stays open.
 setInterval(() => formatTimes(document), 60_000);
 
-// --- Inline HTMX error messages (dashboard Delete buttons) ---
+// --- Inline HTMX error messages (Delete buttons, upload/paste/shorten forms) ---
 // HTMX core drops 4xx/5xx responses without swapping. An element with
 // `data-error-target="<selector>"` gets its error body (a flash fragment)
 // swapped into that element instead, and the element is cleared again on the
@@ -291,7 +290,7 @@ async function submitEncrypted(form) {
     return;
   }
 
-  const envelope = await encryptEnvelope(password, plaintext, pbkdf2Iterations());
+  const envelope = await encryptEnvelope(password, plaintext);
   const blob = new Blob([envelope], { type: "application/octet-stream" });
 
   const fd = new FormData();
@@ -356,7 +355,7 @@ async function fetchEnvelope(link) {
   } catch {
     throw new Error("Could not reach Watari. Check your connection and try again.");
   }
-  if (resp.status === 400) {
+  if (resp.status === 422) {
     throw new Error("That link doesn't point at this Watari's paste server.");
   }
   if (!resp.ok) {

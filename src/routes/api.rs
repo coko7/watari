@@ -219,32 +219,26 @@ async fn log_upload(
     }
 }
 
-pub async fn upload(
-    State(state): State<AppState>,
-    session: UserSession,
-    csrf_token: CsrfToken,
-    headers: HeaderMap,
-    multipart: Multipart,
+/// Sends `parsed.bytes` to rustypaste as a file, logs it and renders the result.
+/// `label` is the dashboard name; `None` uses the filename rustypaste picked.
+async fn send_file(
+    state: &AppState,
+    session: &UserSession,
+    token: &str,
+    kind: UploadKind,
+    filename: &str,
+    label: Option<String>,
+    parsed: ParsedUpload,
 ) -> Response {
-    if let Err(e) = csrf::verify(&csrf_token, &headers) {
-        return e.into_response();
-    }
-    let token = match permission_check(&state, &session, Permission::Upload) {
-        Ok(t) => t,
-        Err(e) => return e.into_response(),
-    };
-
-    let parsed = match parse_multipart(multipart).await {
-        Ok(p) => p,
-        Err(e) => return e.into_response(),
-    };
-
-    let filename = parsed
-        .override_filename
-        .or(parsed.file_name)
-        .unwrap_or_else(|| "upload.bin".to_string());
     let encrypted = is_encrypted(&parsed.bytes);
-    let size = format_bytes(parsed.bytes.len());
+    let message = match kind {
+        UploadKind::File => format!(
+            "Uploaded successfully ({}).",
+            format_bytes(parsed.bytes.len())
+        ),
+        UploadKind::Paste => "Pasted successfully.".to_string(),
+        UploadKind::Url => "Shortened successfully.".to_string(),
+    };
     let mode = if parsed.oneshot {
         FileMode::OneShot
     } else {
@@ -254,9 +248,9 @@ pub async fn upload(
     match state
         .rustypaste
         .upload_file(
-            &token,
+            token,
             mode,
-            &filename,
+            filename,
             parsed.bytes,
             &parsed.content_type,
             humantime_expire(&parsed.expire).as_deref(),
@@ -264,25 +258,44 @@ pub async fn upload(
         .await
     {
         Ok(url) => {
+            let label = label
+                .or_else(|| crate::rustypaste::filename_from_paste_url(&url))
+                .unwrap_or_else(|| filename.to_string());
             log_upload(
-                &state,
-                &session,
-                &filename,
+                state,
+                session,
+                &label,
                 &url,
-                UploadKind::File,
+                kind,
                 encrypted,
                 &parsed.expire,
             )
             .await;
-            flash_ok(
-                &state,
-                format!("Uploaded successfully ({size})."),
-                url,
-                encrypted,
-            )
+            flash_ok(state, message, url, encrypted)
         }
         Err(e) => flash_err(upstream_message(e)),
     }
+}
+
+pub async fn upload(
+    State(state): State<AppState>,
+    session: UserSession,
+    csrf_token: CsrfToken,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Result<Response, AppError> {
+    csrf::verify(&csrf_token, &headers)?;
+    let token = permission_check(&state, &session, Permission::Upload)?;
+    let mut parsed = parse_multipart(multipart).await?;
+
+    let filename = parsed
+        .override_filename
+        .take()
+        .or(parsed.file_name.take())
+        .unwrap_or_else(|| "upload.bin".to_string());
+    let label = Some(filename.clone());
+    let kind = UploadKind::File;
+    Ok(send_file(&state, &session, &token, kind, &filename, label, parsed).await)
 }
 
 pub async fn paste(
@@ -291,19 +304,10 @@ pub async fn paste(
     csrf_token: CsrfToken,
     headers: HeaderMap,
     multipart: Multipart,
-) -> Response {
-    if let Err(e) = csrf::verify(&csrf_token, &headers) {
-        return e.into_response();
-    }
-    let token = match permission_check(&state, &session, Permission::Paste) {
-        Ok(t) => t,
-        Err(e) => return e.into_response(),
-    };
-
-    let parsed = match parse_multipart(multipart).await {
-        Ok(p) => p,
-        Err(e) => return e.into_response(),
-    };
+) -> Result<Response, AppError> {
+    csrf::verify(&csrf_token, &headers)?;
+    let token = permission_check(&state, &session, Permission::Paste)?;
+    let parsed = parse_multipart(multipart).await?;
 
     // Pastes are unnamed; only the content matters. With rustypaste's
     // `random_url` set, the name only contributes its `.txt` extension; without
@@ -313,50 +317,15 @@ pub async fn paste(
         "paste-{}.txt",
         &uuid::Uuid::new_v4().simple().to_string()[..8]
     );
-    let encrypted = is_encrypted(&parsed.bytes);
     // The server can't read encrypted content, so those fall back to the
     // upstream filename once rustypaste has picked it.
-    let snippet = if encrypted {
+    let label = if is_encrypted(&parsed.bytes) {
         None
     } else {
         paste_snippet(&parsed.bytes)
     };
-    let mode = if parsed.oneshot {
-        FileMode::OneShot
-    } else {
-        FileMode::Normal
-    };
-
-    match state
-        .rustypaste
-        .upload_file(
-            &token,
-            mode,
-            &filename,
-            parsed.bytes,
-            &parsed.content_type,
-            humantime_expire(&parsed.expire).as_deref(),
-        )
-        .await
-    {
-        Ok(url) => {
-            let display_name = snippet
-                .or_else(|| crate::rustypaste::filename_from_paste_url(&url))
-                .unwrap_or(filename);
-            log_upload(
-                &state,
-                &session,
-                &display_name,
-                &url,
-                UploadKind::Paste,
-                encrypted,
-                &parsed.expire,
-            )
-            .await;
-            flash_ok(&state, "Pasted successfully.", url, encrypted)
-        }
-        Err(e) => flash_err(upstream_message(e)),
-    }
+    let kind = UploadKind::Paste;
+    Ok(send_file(&state, &session, &token, kind, &filename, label, parsed).await)
 }
 
 pub async fn shorten(
@@ -365,91 +334,52 @@ pub async fn shorten(
     csrf_token: CsrfToken,
     headers: HeaderMap,
     multipart: Multipart,
-) -> Response {
-    if let Err(e) = csrf::verify(&csrf_token, &headers) {
-        return e.into_response();
-    }
-    let token = match permission_check(&state, &session, Permission::Shorten) {
-        Ok(t) => t,
-        Err(e) => return e.into_response(),
-    };
-
-    let parsed = match parse_multipart(multipart).await {
-        Ok(p) => p,
-        Err(e) => return e.into_response(),
-    };
-
-    let expire = humantime_expire(&parsed.expire);
+) -> Result<Response, AppError> {
+    csrf::verify(&csrf_token, &headers)?;
+    let token = permission_check(&state, &session, Permission::Shorten)?;
+    let mut parsed = parse_multipart(multipart).await?;
+    let kind = UploadKind::Url;
 
     // Plaintext case: rustypaste's `url`/`oneshot_url` fields shorten a real
     // URL. Encrypted case: the target URL is opaque ciphertext, which
     // rustypaste can't treat as a redirect target — app.js instead sends it
     // as an encrypted *file* (watari.md §9.1's ".enc" convention), so it's
     // handled exactly like an upload.
-    if let Some(url) = parsed.url {
-        let mode = if parsed.oneshot {
-            UrlMode::OneShotUrl
-        } else {
-            UrlMode::Shorten
-        };
-        return match state
-            .rustypaste
-            .shorten(&token, mode, &url, expire.as_deref())
-            .await
-        {
-            Ok(short_url) => {
-                log_upload(
-                    &state,
-                    &session,
-                    &url,
-                    &short_url,
-                    UploadKind::Url,
-                    false,
-                    &parsed.expire,
-                )
-                .await;
-                flash_ok(&state, "Shortened successfully.", short_url, false)
-            }
-            Err(e) => flash_err(upstream_message(e)),
-        };
-    }
-
-    let filename = parsed
-        .override_filename
-        .unwrap_or_else(|| "shortened-url.enc".to_string());
-    let encrypted = is_encrypted(&parsed.bytes);
-    let mode = if parsed.oneshot {
-        FileMode::OneShot
-    } else {
-        FileMode::Normal
+    let Some(url) = parsed.url.take() else {
+        let filename = parsed
+            .override_filename
+            .take()
+            .unwrap_or_else(|| "shortened-url.enc".to_string());
+        let label = Some(filename.clone());
+        return Ok(send_file(&state, &session, &token, kind, &filename, label, parsed).await);
     };
-    match state
+
+    let mode = if parsed.oneshot {
+        UrlMode::OneShotUrl
+    } else {
+        UrlMode::Shorten
+    };
+    let expire = humantime_expire(&parsed.expire);
+    let result = state
         .rustypaste
-        .upload_file(
-            &token,
-            mode,
-            &filename,
-            parsed.bytes,
-            &parsed.content_type,
-            expire.as_deref(),
-        )
-        .await
-    {
-        Ok(url) => {
+        .shorten(&token, mode, &url, expire.as_deref())
+        .await;
+    Ok(match result {
+        Ok(short_url) => {
             log_upload(
                 &state,
                 &session,
-                &filename,
                 &url,
-                UploadKind::Url,
-                encrypted,
+                &short_url,
+                kind,
+                false,
                 &parsed.expire,
             )
             .await;
-            flash_ok(&state, "Shortened successfully.", url, encrypted)
+            flash_ok(&state, "Shortened successfully.", short_url, false)
         }
         Err(e) => flash_err(upstream_message(e)),
-    }
+    })
 }
 
 fn upstream_message(err: RustypasteError) -> String {
@@ -530,7 +460,9 @@ pub async fn delete_paste(
 pub struct PastesQuery {
     /// Which dashboard section is paginating.
     kind: UploadKind,
+    /// Cursor of the last row shown: its `created_at` and `id`.
     before: Option<i64>,
+    before_id: Option<String>,
 }
 
 pub async fn list_pastes(
@@ -539,7 +471,17 @@ pub async fn list_pastes(
     Query(query): Query<PastesQuery>,
 ) -> Response {
     let kind = query.kind;
-    let page = load_section_page(&state, &session.user_sub, kind, query.before).await;
+    let cursor = query.before.zip(query.before_id);
+    let page = match load_section_page(&state, &session.user_sub, kind, cursor).await {
+        Ok(page) => page,
+        Err(e) => {
+            tracing::error!(error = ?e, "failed to load more rows");
+            return flash_err_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not load more: internal server error.",
+            );
+        }
+    };
     let can_delete = state
         .token_map
         .get(&session.token_id)
@@ -555,7 +497,6 @@ pub async fn list_pastes(
     .unwrap_or_default();
     let load_more_html = LoadMoreTemplate {
         kind,
-        has_more: page.has_more,
         next_cursor: page.next_cursor,
     }
     .render()

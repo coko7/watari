@@ -44,13 +44,7 @@ pub fn take_oidc_state_cookie(jar: PrivateCookieJar) -> (PrivateCookieJar, Optio
     let jar = jar.remove(Cookie::from(OIDC_STATE_COOKIE));
     let state = raw
         .and_then(|v| serde_json::from_str::<OidcState>(&v).ok())
-        .and_then(|s| {
-            if now_unix() - s.created_at > OIDC_STATE_TTL_SECONDS {
-                None
-            } else {
-                Some(s)
-            }
-        });
+        .filter(|s| now_unix() - s.created_at <= OIDC_STATE_TTL_SECONDS);
     (jar, state)
 }
 
@@ -75,10 +69,8 @@ pub fn clear_session_cookie(jar: CookieJar) -> CookieJar {
 /// spec's session middleware behavior.
 #[derive(Debug, Clone)]
 pub struct UserSession {
-    pub session_id: String,
     pub user_sub: String,
     pub email: String,
-    pub groups: Vec<String>,
     pub token_id: String,
 }
 
@@ -103,52 +95,15 @@ impl FromRequestParts<AppState> for UserSession {
             .map(|c| c.value().to_string())
             .ok_or(RedirectToLogin)?;
 
-        let row = db::get_session(&state.db, &session_id)
+        let row = db::get_session(&state.db, &session_id, now_unix())
             .await
             .ok()
             .flatten()
             .ok_or(RedirectToLogin)?;
 
-        let now = now_unix();
-        if row.expires_at <= now {
-            let _ = db::delete_session(&state.db, &session_id).await;
-            return Err(RedirectToLogin);
-        }
-
-        // Best-effort silent refresh (watari.md §6.6). If it fails, the spec
-        // calls for invalidating the session and sending the user to login.
-        if let (Some(refresh_token), Some(access_expires_at)) = (
-            row.oidc_refresh_token.as_deref(),
-            row.oidc_access_token_expires_at,
-        ) && access_expires_at - now < 60
-        {
-            match state.oidc.refresh(&state.http, refresh_token).await {
-                Ok(refreshed) => {
-                    let _ = db::update_session_oidc_tokens(
-                        &state.db,
-                        &session_id,
-                        refreshed.refresh_token.as_deref(),
-                        refreshed.access_token_expires_at,
-                    )
-                    .await;
-                }
-                Err(err) => {
-                    tracing::warn!(error = ?err, "OIDC token refresh failed, invalidating session");
-                    let _ = db::delete_session(&state.db, &session_id).await;
-                    return Err(RedirectToLogin);
-                }
-            }
-        }
-
-        let _ = db::touch_session(&state.db, &session_id, now).await;
-
-        let groups: Vec<String> = serde_json::from_str(&row.groups).unwrap_or_default();
-
         Ok(UserSession {
-            session_id: row.id,
             user_sub: row.user_sub,
             email: row.email,
-            groups,
             token_id: row.token_id,
         })
     }
