@@ -8,7 +8,8 @@
       hx-post="/api/shorten"
       hx-encoding="multipart/form-data"
       hx-target="#result"
-      hx-swap="innerHTML">
+      hx-swap="innerHTML"
+      data-error-target="#result">
   <div class="field">
     <label for="url">URL to shorten</label>
     <input type="url" id="url" name="url" placeholder="https://example.com/some/long/url" required>

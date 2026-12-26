@@ -58,6 +58,12 @@ fn optional(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
+/// The `/decrypt/fetch` prefix check relies on this: without the final slash,
+/// `https://paste.example.com@evil.com` would match `https://paste.example.com`.
+fn with_trailing_slash(url: String) -> String {
+    format!("{}/", url.trim_end_matches('/'))
+}
+
 fn parse_optional<T: std::str::FromStr>(key: &str, default: &str) -> Result<T>
 where
     T::Err: std::fmt::Display,
@@ -97,8 +103,8 @@ impl AppConfig {
             session_secret,
             session_ttl_seconds: parse_optional("SESSION_TTL_SECONDS", "28800")?,
 
-            rustypaste_internal_url: required("RUSTYPASTE_INTERNAL_URL")?,
-            rustypaste_public_url: required("RUSTYPASTE_PUBLIC_URL")?,
+            rustypaste_internal_url: with_trailing_slash(required("RUSTYPASTE_INTERNAL_URL")?),
+            rustypaste_public_url: with_trailing_slash(required("RUSTYPASTE_PUBLIC_URL")?),
             rustypaste_timeout_secs: parse_optional("RUSTYPASTE_TIMEOUT_SECS", "30")?,
             rustypaste_max_body_bytes: parse_optional("RUSTYPASTE_MAX_BODY_BYTES", "104857600")?,
 
@@ -111,5 +117,17 @@ impl AppConfig {
         };
 
         Ok(config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_trailing_slash;
+
+    #[test]
+    fn urls_end_in_exactly_one_slash() {
+        for url in ["https://p.example.com", "https://p.example.com//"] {
+            assert_eq!(with_trailing_slash(url.into()), "https://p.example.com/");
+        }
     }
 }

@@ -52,6 +52,9 @@ All built with a ***based*** technical stack: [axum](https://github.com/tokio-rs
    `APP_BASE_URL`/`RUSTYPASTE_PUBLIC_URL` for your deployment.
 5. `docker compose up -d --build`
 
+Only expose Watari through a reverse proxy that sets `X-Forwarded-For` itself
+(Traefik does by default): rate limits trust that header for the client IP.
+
 ### OIDC groups setup
 
 Watari maps OIDC groups to rustypaste tokens via `token-bindings.yaml`

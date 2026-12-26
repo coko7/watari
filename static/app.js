@@ -153,7 +153,7 @@ document.addEventListener("htmx:load", (e) => formatTimes(e.detail.elt));
 // Keep "N minutes ago" from going stale while the page stays open.
 setInterval(() => formatTimes(document), 60_000);
 
-// --- Inline HTMX error messages (dashboard Delete buttons) ---
+// --- Inline HTMX error messages (Delete buttons, upload/paste/shorten forms) ---
 // HTMX core drops 4xx/5xx responses without swapping. An element with
 // `data-error-target="<selector>"` gets its error body (a flash fragment)
 // swapped into that element instead, and the element is cleared again on the

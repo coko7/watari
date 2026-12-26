@@ -5,8 +5,9 @@ use axum_extra::extract::cookie::{CookieJar, PrivateCookieJar};
 use base64::Engine;
 use openidconnect::core::{
     CoreAuthDisplay, CoreAuthenticationFlow, CoreClaimName, CoreClaimType, CoreClient,
-    CoreClientAuthMethod, CoreGrantType, CoreJsonWebKey, CoreJweContentEncryptionAlgorithm,
-    CoreJweKeyManagementAlgorithm, CoreResponseMode, CoreResponseType, CoreSubjectIdentifierType,
+    CoreClientAuthMethod, CoreGrantType, CoreJsonWebKey, CoreJsonWebKeySet,
+    CoreJweContentEncryptionAlgorithm, CoreJweKeyManagementAlgorithm, CoreResponseMode,
+    CoreResponseType, CoreSubjectIdentifierType,
 };
 use openidconnect::{
     AdditionalProviderMetadata, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
@@ -115,8 +116,24 @@ impl OidcContext {
     }
 
     fn build_client(&self) -> DiscoveredClient {
+        self.client_from(self.provider_metadata.clone())
+    }
+
+    /// Like `build_client`, but with the provider's current signing keys:
+    /// providers rotate them, so the set fetched at startup goes stale.
+    async fn build_client_with_fresh_keys(
+        &self,
+        http: &reqwest::Client,
+    ) -> anyhow::Result<DiscoveredClient> {
+        let jwks = CoreJsonWebKeySet::fetch_async(self.provider_metadata.jwks_uri(), http)
+            .await
+            .map_err(|e| anyhow::anyhow!("failed to fetch the provider's signing keys: {e}"))?;
+        Ok(self.client_from(self.provider_metadata.clone().set_jwks(jwks)))
+    }
+
+    fn client_from(&self, metadata: DiscoveredProviderMetadata) -> DiscoveredClient {
         CoreClient::from_provider_metadata(
-            self.provider_metadata.clone(),
+            metadata,
             self.client_id.clone(),
             Some(self.client_secret.clone()),
         )
@@ -245,7 +262,7 @@ pub async fn callback(
     }
 
     debug!("creating OIDC token exchange client");
-    let client = state.oidc.build_client();
+    let client = state.oidc.build_client_with_fresh_keys(&state.http).await?;
     let token_response = client
         .exchange_code(AuthorizationCode::new(code))
         .map_err(|e| anyhow::anyhow!("failed to build token exchange request: {e}"))?
@@ -355,7 +372,9 @@ pub async fn logout(State(state): State<AppState>, jar: CookieJar) -> impl IntoR
         None => state.config.app_base_url.clone(),
     };
 
-    (jar, Redirect::to(&redirect_url))
+    // Not a 3xx: HTMX sends this request in the background, where a redirect to
+    // the IdP's origin is blocked. `HX-Redirect` navigates the whole page.
+    (jar, [("HX-Redirect", redirect_url)])
 }
 
 fn decode_jwt_payload_unverified(compact: &str) -> anyhow::Result<serde_json::Value> {

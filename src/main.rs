@@ -26,6 +26,17 @@ use tracing_subscriber::EnvFilter;
 
 use crate::state::AppState;
 
+/// Never follows redirects: rustypaste short links redirect to user-chosen
+/// URLs, so following them in `/decrypt/fetch` would be an SSRF hole.
+fn http_client(timeout_secs: u64) -> reqwest::Result<reqwest::Client> {
+    let timeout = std::time::Duration::from_secs(timeout_secs);
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .read_timeout(timeout)
+        .build()
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -43,11 +54,7 @@ async fn main() -> anyhow::Result<()> {
     let token_map = token_map::TokenMap::load(&config.token_bindings_path)
         .map_err(|e| anyhow::anyhow!("failed to load token bindings: {e}"))?;
 
-    let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(
-            config.rustypaste_timeout_secs,
-        ))
-        .build()?;
+    let http = http_client(config.rustypaste_timeout_secs)?;
 
     info!("creating new Rustypaste client");
     let rustypaste =
@@ -82,7 +89,7 @@ async fn main() -> anyhow::Result<()> {
 
     let auth_routes = Router::new()
         .route("/auth/callback", get(oidc::callback))
-        .layer(ratelimit::auth_governor_layer());
+        .layer(ratelimit::governor_layer());
 
     let max_body_bytes = state.config.rustypaste_max_body_bytes as usize;
 
@@ -108,4 +115,25 @@ async fn main() -> anyhow::Result<()> {
     .await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn http_client_does_not_follow_redirects() {
+        let app = Router::new()
+            .route(
+                "/short",
+                get(|| async { axum::response::Redirect::to("/secret") }),
+            )
+            .route("/secret", get(|| async { "secret" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/short", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let resp = http_client(5).unwrap().get(url).send().await.unwrap();
+        assert!(resp.status().is_redirection());
+    }
 }
