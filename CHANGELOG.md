@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.1.1](https://github.com/coko7/watari/compare/watari-v1.1.0...watari-v1.1.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **auth:** delete expired sessions at each login ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **auth:** keep logins working after the provider rotates its signing keys ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **auth:** make logout reach the provider's logout page ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **auth:** remove the token refresh that could log users out ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **crypto:** keep encrypted links working by removing the PBKDF2_ITERATIONS setting ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **dashboard:** report database errors instead of showing an empty list ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **dashboard:** stop "Load more" from skipping items ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **decrypt:** block access to internal addresses (SSRF) ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **decrypt:** show the right error for links to another server ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **decrypt:** stream files and rate limit downloads ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **docker:** finish running uploads before shutdown ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **docker:** set the public url in the example rustypaste config ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **docker:** use the same token variable name in all example files ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* **ratelimit:** count requests per client IP instead of for everyone together ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+* run the container unprivileged and clear cookies properly ([#17](https://github.com/coko7/watari/issues/17)) ([147f0eb](https://github.com/coko7/watari/commit/147f0eb898a749314c0734f78c31510f6e21904c))
+* **ui:** show upload, paste and shorten errors ([90616b6](https://github.com/coko7/watari/commit/90616b618027b5eba61d121370dd3b66cda42ccf))
+
 ## [1.1.0](https://github.com/coko7/watari/compare/watari-v1.0.0...watari-v1.1.0) (2026-11-16)
 
 
