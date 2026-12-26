@@ -11,9 +11,11 @@ RUN cargo build --release
 FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --user-group --no-create-home watari
 WORKDIR /app
 COPY --from=builder /app/target/release/watari /usr/local/bin/watari
+COPY docker-entrypoint.sh /usr/local/bin/
 COPY static ./static
 
 ENV DATABASE_PATH=/data/app.db
@@ -21,4 +23,4 @@ ENV APP_PORT=3000
 EXPOSE 3000
 VOLUME ["/data"]
 
-ENTRYPOINT ["watari"]
+ENTRYPOINT ["docker-entrypoint.sh"]
