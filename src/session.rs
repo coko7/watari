@@ -27,6 +27,11 @@ pub fn now_unix() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
 }
 
+/// Browsers only delete a cookie when the path matches the one it was set with.
+fn removal_cookie(name: &'static str) -> Cookie<'static> {
+    Cookie::build(name).path("/").build()
+}
+
 pub fn set_oidc_state_cookie(jar: PrivateCookieJar, state: &OidcState) -> PrivateCookieJar {
     let value = serde_json::to_string(state).expect("OidcState always serializes");
     let cookie = Cookie::build((OIDC_STATE_COOKIE, value))
@@ -41,7 +46,7 @@ pub fn set_oidc_state_cookie(jar: PrivateCookieJar, state: &OidcState) -> Privat
 
 pub fn take_oidc_state_cookie(jar: PrivateCookieJar) -> (PrivateCookieJar, Option<OidcState>) {
     let raw = jar.get(OIDC_STATE_COOKIE).map(|c| c.value().to_string());
-    let jar = jar.remove(Cookie::from(OIDC_STATE_COOKIE));
+    let jar = jar.remove(removal_cookie(OIDC_STATE_COOKIE));
     let state = raw
         .and_then(|v| serde_json::from_str::<OidcState>(&v).ok())
         .filter(|s| now_unix() - s.created_at <= OIDC_STATE_TTL_SECONDS);
@@ -60,7 +65,7 @@ pub fn set_session_cookie(jar: CookieJar, session_id: &str, ttl_seconds: i64) ->
 }
 
 pub fn clear_session_cookie(jar: CookieJar) -> CookieJar {
-    jar.remove(Cookie::from(SESSION_COOKIE))
+    jar.remove(removal_cookie(SESSION_COOKIE))
 }
 
 /// An authenticated user, extracted from the `session_id` cookie + a live
@@ -124,5 +129,23 @@ impl OptionalFromRequestParts<AppState> for UserSession {
                 .await
                 .ok(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderMap, header};
+
+    #[test]
+    fn clearing_the_session_cookie_targets_the_path_it_was_set_with() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, "session_id=abc".parse().unwrap());
+        let jar = clear_session_cookie(CookieJar::from_headers(&headers));
+
+        let response = jar.into_response();
+        let set_cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(set_cookie.contains("Path=/;"), "{set_cookie}");
+        assert!(set_cookie.contains("Max-Age=0"), "{set_cookie}");
     }
 }

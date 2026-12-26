@@ -9,6 +9,8 @@ use crate::state::AppState;
 use crate::templates::{Layout, Tpl};
 use crate::token_map::BindingView;
 
+use super::pages::{is_admin, layout_for};
+
 #[derive(Template)]
 #[template(path = "admin/tokens.html")]
 struct AdminTokensTemplate {
@@ -24,22 +26,14 @@ pub async fn tokens_page(
     session: UserSession,
     csrf_token: CsrfToken,
 ) -> Response {
-    let is_admin = state
-        .token_map
-        .get(&session.token_id)
-        .map(|b| b.is_admin())
-        .unwrap_or(false);
-    if !is_admin {
+    if !is_admin(&state, &session.token_id) {
         return AppError::Forbidden.into_response();
     }
 
-    let csrf = match csrf_token.authenticity_token() {
-        Ok(t) => t,
-        Err(e) => {
-            return AppError::Internal(anyhow::anyhow!("csrf token error: {e}")).into_response();
-        }
+    let layout = match layout_for(&state, &csrf_token, &session) {
+        Ok(l) => l,
+        Err(e) => return AppError::Internal(e).into_response(),
     };
-    let layout = Layout::for_user(csrf, session.email.clone(), true);
     let bindings = state.token_map.bindings_view();
 
     (csrf_token, Tpl(AdminTokensTemplate { layout, bindings })).into_response()

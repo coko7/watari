@@ -48,12 +48,16 @@ All built with a ***based*** technical stack: [axum](https://github.com/tokio-rs
    same two rustypaste token values into `auth_tokens`/`delete_tokens`.
 3. `cp token-bindings.example.yaml token-bindings.yaml` and adjust the
    `groups` to match your IdP (see "OIDC groups setup" below).
-4. Edit `docker-compose.yml`'s `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`,
-   `APP_BASE_URL`/`RUSTYPASTE_PUBLIC_URL` for your deployment.
+4. In `.env`, also set the `OIDC_*` values, `DOMAIN`, `APP_BASE_URL` and
+   `RUSTYPASTE_INTERNAL_URL`/`RUSTYPASTE_PUBLIC_URL` for your deployment.
+   `docker-compose.yml` reads them all from there.
 5. `docker compose up -d --build`
 
 Only expose Watari through a reverse proxy that sets `X-Forwarded-For` itself
 (Traefik does by default): rate limits trust that header for the client IP.
+
+Watari runs as uid 10001 in the container, so the mounted `token-bindings.yaml`
+must be readable by other users (`chmod 644`; it holds no secrets).
 
 ### OIDC groups setup
 

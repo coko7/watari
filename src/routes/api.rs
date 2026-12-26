@@ -14,7 +14,7 @@ use crate::templates::Tpl;
 use crate::token_map::Permission;
 use crate::{csrf, db};
 
-use super::pages::{LoadMoreTemplate, PasteRowsTemplate, load_section_page};
+use super::pages::{LoadMoreTemplate, PasteRowsTemplate, can_delete, load_section_page};
 
 #[derive(Template)]
 #[template(path = "partials/flash.html")]
@@ -482,16 +482,11 @@ pub async fn list_pastes(
             );
         }
     };
-    let can_delete = state
-        .token_map
-        .get(&session.token_id)
-        .map(|b| b.has(Permission::Delete))
-        .unwrap_or(false);
 
     let rows_html = PasteRowsTemplate {
         kind,
         rows: page.rows,
-        can_delete,
+        can_delete: can_delete(&state, &session.token_id),
     }
     .render()
     .unwrap_or_default();

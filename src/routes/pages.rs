@@ -144,7 +144,7 @@ pub struct LoadMoreTemplate {
     pub next_cursor: Option<db::UploadCursor>,
 }
 
-fn is_admin(state: &AppState, token_id: &str) -> bool {
+pub(super) fn is_admin(state: &AppState, token_id: &str) -> bool {
     state
         .token_map
         .get(token_id)
@@ -152,7 +152,7 @@ fn is_admin(state: &AppState, token_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn can_delete(state: &AppState, token_id: &str) -> bool {
+pub(super) fn can_delete(state: &AppState, token_id: &str) -> bool {
     state
         .token_map
         .get(token_id)
@@ -160,7 +160,7 @@ fn can_delete(state: &AppState, token_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn layout_for(
+pub(super) fn layout_for(
     state: &AppState,
     token: &CsrfToken,
     session: &UserSession,
