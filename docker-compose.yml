@@ -17,7 +17,6 @@ services:
       APP_BASE_URL: "${APP_BASE_URL:?set in .env}"
       DATABASE_PATH: "/data/app.db"
       TOKEN_BINDINGS_PATH: "/app/token-bindings.yaml"
-      PBKDF2_ITERATIONS: "310000"
     volumes:
       - watari-data:/data
       - ./token-bindings.yaml:/app/token-bindings.yaml:ro

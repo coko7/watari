@@ -1,8 +1,9 @@
 <div id="load-more-{{ kind.as_str() }}" hx-swap-oob="true">
-  {% if has_more %}
+  {% if let Some((created_at, id)) = next_cursor %}
   <button type="button"
-          hx-get="/api/pastes?kind={{ kind.as_str() }}&amp;before={{ next_cursor.unwrap_or_default() }}"
+          hx-get="/api/pastes?kind={{ kind.as_str() }}&amp;before={{ created_at }}&amp;before_id={{ id }}"
           hx-target="#rows-{{ kind.as_str() }}"
-          hx-swap="beforeend">Load more</button>
+          hx-swap="beforeend"
+          data-error-target="#dashboard-flash">Load more</button>
   {% endif %}
 </div>

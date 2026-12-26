@@ -8,8 +8,7 @@
 {% for section in sections %}
 {% let kind = section.kind %}
 {% let rows = section.page.rows.as_slice() %}
-{% let has_more = section.page.has_more %}
-{% let next_cursor = section.page.next_cursor %}
+{% let next_cursor = section.page.next_cursor.as_ref() %}
 <section class="dashboard-section" aria-labelledby="section-{{ kind.as_str() }}">
   <h2 id="section-{{ kind.as_str() }}">{{ kind.title() }}</h2>
   {% if rows.is_empty() %}

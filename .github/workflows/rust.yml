@@ -31,7 +31,7 @@ jobs:
            toolchain: stable
            components: clippy
        - name: run clippy lints
-         run: cargo clippy
+         run: cargo clippy --all-targets -- -D warnings
 
   fmt:
     name: run rustfmt

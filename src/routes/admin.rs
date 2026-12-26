@@ -39,12 +39,7 @@ pub async fn tokens_page(
             return AppError::Internal(anyhow::anyhow!("csrf token error: {e}")).into_response();
         }
     };
-    let layout = Layout::for_user(
-        csrf,
-        state.config.pbkdf2_iterations,
-        session.email.clone(),
-        true,
-    );
+    let layout = Layout::for_user(csrf, session.email.clone(), true);
     let bindings = state.token_map.bindings_view();
 
     (csrf_token, Tpl(AdminTokensTemplate { layout, bindings })).into_response()

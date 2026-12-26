@@ -31,16 +31,9 @@ pub async fn connect(database_path: &str) -> anyhow::Result<Db> {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct SessionRow {
-    pub id: String,
     pub user_sub: String,
     pub email: String,
-    pub groups: String,
     pub token_id: String,
-    pub oidc_refresh_token: Option<String>,
-    pub oidc_access_token_expires_at: Option<i64>,
-    pub created_at: i64,
-    pub last_seen_at: i64,
-    pub expires_at: i64,
 }
 
 pub struct NewSession<'a> {
@@ -49,26 +42,22 @@ pub struct NewSession<'a> {
     pub email: &'a str,
     pub groups_json: &'a str,
     pub token_id: &'a str,
-    pub oidc_refresh_token: Option<&'a str>,
-    pub oidc_access_token_expires_at: Option<i64>,
     pub created_at: i64,
     pub expires_at: i64,
 }
 
+/// `last_seen_at` is a leftover NOT NULL column that nothing reads.
 pub async fn insert_session(db: &Db, s: NewSession<'_>) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO sessions
-            (id, user_sub, email, groups, token_id, oidc_refresh_token,
-             oidc_access_token_expires_at, created_at, last_seen_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (id, user_sub, email, groups, token_id, created_at, last_seen_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(s.id)
     .bind(s.user_sub)
     .bind(s.email)
     .bind(s.groups_json)
     .bind(s.token_id)
-    .bind(s.oidc_refresh_token)
-    .bind(s.oidc_access_token_expires_at)
     .bind(s.created_at)
     .bind(s.created_at)
     .bind(s.expires_at)
@@ -77,36 +66,20 @@ pub async fn insert_session(db: &Db, s: NewSession<'_>) -> sqlx::Result<()> {
     Ok(())
 }
 
-pub async fn get_session(db: &Db, id: &str) -> sqlx::Result<Option<SessionRow>> {
-    sqlx::query_as::<_, SessionRow>("SELECT * FROM sessions WHERE id = ?")
+/// Returns the session only while it is still valid at `now`.
+pub async fn get_session(db: &Db, id: &str, now: i64) -> sqlx::Result<Option<SessionRow>> {
+    sqlx::query_as::<_, SessionRow>("SELECT * FROM sessions WHERE id = ? AND expires_at > ?")
         .bind(id)
+        .bind(now)
         .fetch_optional(db)
         .await
 }
 
-pub async fn touch_session(db: &Db, id: &str, now: i64) -> sqlx::Result<()> {
-    sqlx::query("UPDATE sessions SET last_seen_at = ? WHERE id = ?")
+pub async fn delete_expired_sessions(db: &Db, now: i64) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
         .bind(now)
-        .bind(id)
         .execute(db)
         .await?;
-    Ok(())
-}
-
-pub async fn update_session_oidc_tokens(
-    db: &Db,
-    id: &str,
-    refresh_token: Option<&str>,
-    access_token_expires_at: Option<i64>,
-) -> sqlx::Result<()> {
-    sqlx::query(
-        "UPDATE sessions SET oidc_refresh_token = ?, oidc_access_token_expires_at = ? WHERE id = ?",
-    )
-    .bind(refresh_token)
-    .bind(access_token_expires_at)
-    .bind(id)
-    .execute(db)
-    .await?;
     Ok(())
 }
 
@@ -186,42 +159,32 @@ pub async fn insert_upload_log(db: &Db, u: NewUploadLog<'_>) -> sqlx::Result<()>
     Ok(())
 }
 
-/// Keyset pagination: returns up to `limit` rows of `kind` for `user_sub` older than
-/// `before_created_at` (or the most recent rows if `before_created_at` is `None`), newest first.
+/// Position of a row in the dashboard order: `created_at`, then `id`, because
+/// several uploads can share the same second.
+pub type UploadCursor = (i64, String);
+
+/// Keyset pagination: returns up to `limit` rows of `kind` for `user_sub` that come after
+/// `cursor` (or the most recent rows if it is `None`), newest first.
 pub async fn list_uploads_page(
     db: &Db,
     user_sub: &str,
     kind: UploadKind,
-    before_created_at: Option<i64>,
+    cursor: Option<UploadCursor>,
     limit: i64,
 ) -> sqlx::Result<Vec<UploadLogRow>> {
-    match before_created_at {
-        Some(before) => {
-            sqlx::query_as::<_, UploadLogRow>(
-                "SELECT * FROM upload_log
-                 WHERE user_sub = ? AND kind = ? AND created_at < ?
-                 ORDER BY created_at DESC LIMIT ?",
-            )
-            .bind(user_sub)
-            .bind(kind.as_str())
-            .bind(before)
-            .bind(limit)
-            .fetch_all(db)
-            .await
-        }
-        None => {
-            sqlx::query_as::<_, UploadLogRow>(
-                "SELECT * FROM upload_log
-                 WHERE user_sub = ? AND kind = ?
-                 ORDER BY created_at DESC LIMIT ?",
-            )
-            .bind(user_sub)
-            .bind(kind.as_str())
-            .bind(limit)
-            .fetch_all(db)
-            .await
-        }
-    }
+    let (created_at, id) = cursor.unwrap_or((i64::MAX, String::new()));
+    sqlx::query_as::<_, UploadLogRow>(
+        "SELECT * FROM upload_log
+         WHERE user_sub = ? AND kind = ? AND (created_at, id) < (?, ?)
+         ORDER BY created_at DESC, id DESC LIMIT ?",
+    )
+    .bind(user_sub)
+    .bind(kind.as_str())
+    .bind(created_at)
+    .bind(id)
+    .bind(limit)
+    .fetch_all(db)
+    .await
 }
 
 pub async fn get_upload_for_user(
@@ -271,23 +234,57 @@ mod tests {
         rows.into_iter().map(|r| r.id).collect()
     }
 
-    #[tokio::test]
-    async fn list_uploads_page_filters_by_kind_and_paginates() {
+    async fn test_db() -> (Db, std::path::PathBuf) {
         // A file, not `:memory:`: each pooled connection would get its own empty DB.
         let path = std::env::temp_dir().join(format!("watari-test-{}.db", uuid::Uuid::new_v4()));
-        let db = connect(path.to_str().unwrap()).await.unwrap();
+        (connect(path.to_str().unwrap()).await.unwrap(), path)
+    }
+
+    #[tokio::test]
+    async fn expired_sessions_are_rejected_and_purged() {
+        let (db, path) = test_db().await;
+        for (id, expires_at) in [("old", 100), ("live", 101)] {
+            let session = NewSession {
+                id,
+                user_sub: "alice",
+                email: "someone@example.com",
+                groups_json: "[]",
+                token_id: "t",
+                created_at: 1,
+                expires_at,
+            };
+            insert_session(&db, session).await.unwrap();
+        }
+
+        assert!(get_session(&db, "old", 100).await.unwrap().is_none());
+        assert!(get_session(&db, "live", 100).await.unwrap().is_some());
+
+        delete_expired_sessions(&db, 100).await.unwrap();
+        // Asking "as of" an earlier time shows whether the row itself is gone.
+        assert!(get_session(&db, "old", 0).await.unwrap().is_none());
+        assert!(get_session(&db, "live", 0).await.unwrap().is_some());
+
+        db.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn list_uploads_page_filters_by_kind_and_paginates() {
+        let (db, path) = test_db().await;
 
         insert(&db, "a", "alice", UploadKind::Paste, 1).await;
         insert(&db, "b", "alice", UploadKind::File, 2).await;
         insert(&db, "c", "alice", UploadKind::Paste, 3).await;
         insert(&db, "d", "alice", UploadKind::Url, 4).await;
-        insert(&db, "e", "alice", UploadKind::Paste, 5).await;
+        insert(&db, "e", "alice", UploadKind::Paste, 3).await;
         insert(&db, "z", "bob", UploadKind::Paste, 6).await;
 
-        let first = list_uploads_page(&db, "alice", UploadKind::Paste, None, 2).await;
-        assert_eq!(ids(first.unwrap()), ["e", "c"]);
-        let next = list_uploads_page(&db, "alice", UploadKind::Paste, Some(3), 2).await;
-        assert_eq!(ids(next.unwrap()), ["a"]);
+        let first = list_uploads_page(&db, "alice", UploadKind::Paste, None, 1).await;
+        assert_eq!(ids(first.unwrap()), ["e"]);
+        // "c" was created in the same second as "e" and must not be skipped.
+        let cursor = Some((3, "e".to_string()));
+        let next = list_uploads_page(&db, "alice", UploadKind::Paste, cursor, 2).await;
+        assert_eq!(ids(next.unwrap()), ["c", "a"]);
         let files = list_uploads_page(&db, "alice", UploadKind::File, None, 20).await;
         assert_eq!(ids(files.unwrap()), ["b"]);
         let urls = list_uploads_page(&db, "alice", UploadKind::Url, None, 20).await;

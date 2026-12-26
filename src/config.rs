@@ -23,7 +23,6 @@ pub struct AppConfig {
     pub app_base_url: String,
     pub app_port: u16,
     pub database_path: String,
-    pub pbkdf2_iterations: u32,
 }
 
 impl std::fmt::Debug for AppConfig {
@@ -45,7 +44,6 @@ impl std::fmt::Debug for AppConfig {
             .field("app_base_url", &self.app_base_url)
             .field("app_port", &self.app_port)
             .field("database_path", &self.database_path)
-            .field("pbkdf2_iterations", &self.pbkdf2_iterations)
             .finish()
     }
 }
@@ -113,7 +111,6 @@ impl AppConfig {
             app_base_url: required("APP_BASE_URL")?,
             app_port: parse_optional("APP_PORT", "3000")?,
             database_path: optional("DATABASE_PATH", "/data/app.db"),
-            pbkdf2_iterations: parse_optional("PBKDF2_ITERATIONS", "310000")?,
         };
 
         Ok(config)

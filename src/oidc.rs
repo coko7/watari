@@ -11,9 +11,8 @@ use openidconnect::core::{
 };
 use openidconnect::{
     AdditionalProviderMetadata, AuthorizationCode, ClientId, ClientSecret, CsrfToken,
-    EndpointMaybeSet, EndpointNotSet, EndpointSet, IssuerUrl, Nonce, OAuth2TokenResponse,
-    PkceCodeChallenge, PkceCodeVerifier, ProviderMetadata, RedirectUrl, RefreshToken, Scope,
-    TokenResponse,
+    EndpointMaybeSet, EndpointNotSet, EndpointSet, IssuerUrl, Nonce, PkceCodeChallenge,
+    PkceCodeVerifier, ProviderMetadata, RedirectUrl, Scope, TokenResponse,
 };
 use serde::{Deserialize, Serialize};
 use tracing::{debug, trace};
@@ -78,11 +77,6 @@ type DiscoveredClient = CoreClient<
     EndpointMaybeSet,
 >;
 
-pub struct RefreshedTokens {
-    pub refresh_token: Option<String>,
-    pub access_token_expires_at: Option<i64>,
-}
-
 impl OidcContext {
     pub async fn discover(
         http: &reqwest::Client,
@@ -138,39 +132,6 @@ impl OidcContext {
             Some(self.client_secret.clone()),
         )
         .set_redirect_uri(self.redirect_uri.clone())
-    }
-
-    pub async fn refresh(
-        &self,
-        http: &reqwest::Client,
-        refresh_token: &str,
-    ) -> anyhow::Result<RefreshedTokens> {
-        debug!("performing OIDC token refresh");
-        let client = self.build_client();
-
-        debug!("sending oidc refresh token request");
-        let token_response = client
-            .exchange_refresh_token(&RefreshToken::new(refresh_token.to_string()))
-            .map_err(|e| anyhow::anyhow!("failed to build refresh token request: {e}"))?
-            .request_async(http)
-            .await
-            .map_err(|e| anyhow::anyhow!("refresh token exchange failed: {e}"))?;
-
-        debug!("getting expire time from refresh token");
-        let access_token_expires_at = token_response
-            .expires_in()
-            .map(|d| session::now_unix() + d.as_secs() as i64);
-
-        debug!("getting refresh token value");
-        let refresh_token = token_response
-            .refresh_token()
-            .map(|t| t.secret().clone())
-            .or_else(|| Some(refresh_token.to_string()));
-
-        Ok(RefreshedTokens {
-            refresh_token,
-            access_token_expires_at,
-        })
     }
 }
 
@@ -279,8 +240,9 @@ pub async fn callback(
     // openidconnect-rs rejects any `aud` entry beyond our own client_id unless
     // explicitly trusted. Zitadel (and other project-scoped IdPs) legitimately
     // add a second audience — the project's resource ID — alongside the
-    // client_id; the OIDC spec allows this as long as `azp` identifies the
-    // actual authorized party, which the crate still enforces separately.
+    // client_id. The crate still requires our client_id to be in `aud`, but it
+    // does not check `azp`. That is fine here: the token comes straight from
+    // the provider's token endpoint, never from the browser.
     debug!("performing OIDC ID token verification (audience check)");
     let verifier = client
         .id_token_verifier()
@@ -315,10 +277,10 @@ pub async fn callback(
     let now = session::now_unix();
     let session_id = uuid::Uuid::new_v4().to_string();
     let expires_at = now + state.config.session_ttl_seconds;
-    let access_token_expires_at = token_response
-        .expires_in()
-        .map(|d| now + d.as_secs() as i64);
-    let refresh_token = token_response.refresh_token().map(|t| t.secret().clone());
+
+    if let Err(err) = db::delete_expired_sessions(&state.db, now).await {
+        tracing::warn!(error = ?err, "failed to purge expired sessions");
+    }
 
     debug!("storing session in database");
     db::insert_session(
@@ -329,8 +291,6 @@ pub async fn callback(
             email: &email,
             groups_json: &serde_json::to_string(&groups).unwrap_or_default(),
             token_id: &binding.id,
-            oidc_refresh_token: refresh_token.as_deref(),
-            oidc_access_token_expires_at: access_token_expires_at,
             created_at: now,
             expires_at,
         },
@@ -410,5 +370,24 @@ fn extract_groups(claims: &serde_json::Value, claim_name: &str) -> Vec<String> {
             tracing::warn!(claim = claim_name, "groups claim not present in id_token");
             Vec::new()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_groups;
+    use serde_json::json;
+
+    #[test]
+    fn groups_are_read_from_arrays_and_zitadel_role_objects() {
+        let claims = json!({
+            "groups": ["a", "b"],
+            "roles": {"admin": {"org-id": "org-name"}},
+            "text": "admin",
+        });
+        assert_eq!(extract_groups(&claims, "groups"), ["a", "b"]);
+        assert_eq!(extract_groups(&claims, "roles"), ["admin"]);
+        assert!(extract_groups(&claims, "text").is_empty());
+        assert!(extract_groups(&claims, "missing").is_empty());
     }
 }

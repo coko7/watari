@@ -9,7 +9,7 @@
   {% endif %}
   {% if let Some(url) = url %}
   <div class="flash-url">
-    <input type="text" readonly value="{{ url }}" onclick="this.select()">
+    <input type="text" readonly value="{{ url }}">
     <button type="button" class="copy-btn" data-copy="{{ url }}">Copy</button>
   </div>
   {% endif %}

@@ -13,6 +13,9 @@
 [server]
 # Must bind on all interfaces to be reachable from the watari container.
 address = "0.0.0.0:8000"
+# Base of every link rustypaste returns. Must match RUSTYPASTE_PUBLIC_URL;
+# without it, links use whatever address Watari called (RUSTYPASTE_INTERNAL_URL).
+url = "https://rustypaste.example.com"
 max_content_length = "100MB"
 upload_path = "./upload"
 timeout = "30s"

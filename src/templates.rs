@@ -26,30 +26,22 @@ impl<T: Template> IntoResponse for Tpl<T> {
 /// a common base struct.
 pub struct Layout {
     pub csrf_token: String,
-    pub pbkdf2_iterations: u32,
     pub user_email: Option<String>,
     pub is_admin: bool,
 }
 
 impl Layout {
-    pub fn anonymous(csrf_token: String, pbkdf2_iterations: u32) -> Self {
+    pub fn anonymous(csrf_token: String) -> Self {
         Self {
             csrf_token,
-            pbkdf2_iterations,
             user_email: None,
             is_admin: false,
         }
     }
 
-    pub fn for_user(
-        csrf_token: String,
-        pbkdf2_iterations: u32,
-        user_email: String,
-        is_admin: bool,
-    ) -> Self {
+    pub fn for_user(csrf_token: String, user_email: String, is_admin: bool) -> Self {
         Self {
             csrf_token,
-            pbkdf2_iterations,
             user_email: Some(user_email),
             is_admin,
         }
