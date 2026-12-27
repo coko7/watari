@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/coko7/watari/compare/watari-v1.1.1...watari-v1.1.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* improve navigation and home diagram on mobile ([#19](https://github.com/coko7/watari/issues/19)) ([b5b61af](https://github.com/coko7/watari/commit/b5b61af0e10facb2fd32034fd3a97197d0a7e379))
+
 ## [1.1.1](https://github.com/coko7/watari/compare/watari-v1.1.0...watari-v1.1.1) (2026-12-26)
 
 
