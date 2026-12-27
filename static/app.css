@@ -9,7 +9,6 @@
   --sidebar-fg-dim: color-mix(in srgb, var(--sidebar-fg) 58%, transparent);
   --sidebar-accent: #d9903f;
   --sidebar-width: 15rem;
-  --sidebar-width-narrow: 4.5rem;
   --content-bg: #faf6ee;
 }
 
@@ -154,14 +153,27 @@ main {
 }
 
 @media (max-width: 720px) {
-  .sidebar { width: var(--sidebar-width-narrow); padding: 1.5rem 0.5rem; align-items: center; }
-  .brand { justify-content: center; padding: 0; }
-  .brand-name,
+  /* The sidebar becomes a slim icon bar on top. The brand goes: Home links to the same page. */
+  .shell { flex-direction: column; }
+  .sidebar {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.25rem;
+    width: 100%;
+    height: auto;
+    padding: 0.35rem 0.5rem;
+    z-index: 1;
+  }
+  .sidebar-nav { flex-direction: row; gap: 0; }
+  .sidebar-nav a { flex: 1; max-width: 4rem; padding: 0.7rem 0; }
+  .sidebar-footer { flex-direction: row; gap: 0; padding: 0; border: 0; }
+  .icon-btn { padding: 0.7rem 0.55rem; border: 0; }
+  .brand,
   .sidebar-nav a span,
   .user-email,
   .icon-btn span { display: none; }
   .sidebar-nav a,
-  .icon-btn { justify-content: center; width: auto; }
+  .icon-btn { justify-content: center; }
   main { padding: 1.5rem 1rem; }
 }
 
@@ -184,8 +196,8 @@ h1 { font-size: 1.4rem; }
 .feature-list { padding-left: 1.25rem; }
 .feature-list li { margin-bottom: 0.4rem; }
 
-/* Box-drawing diagram in a terminal-UI style; columns must stay aligned, so
-   it scrolls horizontally instead of wrapping on narrow screens. */
+/* Box-drawing diagram in a terminal-UI style; columns must stay aligned.
+   Screens too narrow for it get .stacked-diagram instead. */
 .tui-diagram {
   width: fit-content;
   max-width: 100%;
@@ -200,6 +212,15 @@ h1 { font-size: 1.4rem; }
   background: color-mix(in srgb, currentColor 4%, transparent);
 }
 .tui-title { color: var(--accent); font-weight: 600; }
+
+.stacked-diagram { display: none; max-width: 24rem; margin-top: 0.75rem; font-size: 0.85rem; text-align: center; }
+.stacked-box { padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 0.4rem; }
+.stacked-link { padding: 0.35rem 0; opacity: 0.7; }
+
+@media (max-width: 1050px) {
+  .tui-diagram { display: none; }
+  .stacked-diagram { display: block; }
+}
 
 table.upload-table {
   width: 100%;

@@ -40,5 +40,15 @@
                                                                   ╭ <span class="tui-title">Recipient</span> ─┴───────────╮
                                                                   │ opens the shared link  │
                                                                   ╰────────────────────────╯</pre>
+  {# Narrow screens: CSS boxes, because mobile fonts often lack aligned box-drawing glyphs. #}
+  <div class="stacked-diagram">
+    <div class="stacked-box"><strong class="tui-title">You (browser)</strong><br>upload · paste · shorten · history<br>optional AES-GCM</div>
+    <div class="stacked-link">↓ session</div>
+    <div class="stacked-box"><strong class="tui-title">Watari</strong><br>SSO login + groups from your identity provider (Keycloak, Zitadel, …)<br>groups → token binding<br>upload history</div>
+    <div class="stacked-link">↓ token</div>
+    <div class="stacked-box"><strong class="tui-title">rustypaste</strong><br>stores files, pastes and short URLs<br>no user accounts</div>
+    <div class="stacked-link">↑ direct download, no login</div>
+    <div class="stacked-box"><strong class="tui-title">Recipient</strong><br>opens the shared link</div>
+  </div>
 </div>
 {% endblock %}
